@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../attendance/providers/attendance_provider.dart';
+import '../../attendance/ui/monthly_attendance_view.dart';
 import '../../auth/data/user_service.dart';
 import '../../auth/models/app_user.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -91,6 +92,13 @@ class _AdminAttendanceManagementScreenState
   /// `AttendanceService.getAcademicYearStart` exactly as before
   /// AY-IMPLEMENT-03.
   DateTime? _canonicalAcademicYearStart;
+
+  /// Daily (the default, unchanged) or Monthly (students only) view.
+  bool _monthly = false;
+
+  /// Whether the Monthly view has unsaved changes (it says so through
+  /// MonthlyAttendanceView.onDirtyChanged).
+  bool _monthlyDirty = false;
 
   @override
   void initState() {
@@ -320,6 +328,105 @@ class _AdminAttendanceManagementScreenState
     await _loadData();
   }
 
+  /// Switches between the Daily and Monthly views, asking first when the
+  /// Monthly view has unsaved changes.
+  Future<void> _setMonthly(bool monthly) async {
+    if (monthly == _monthly) return;
+    if (_monthly && _monthlyDirty && !await confirmDiscardMonthlyChanges(context)) return;
+    if (!mounted) return;
+    setState(() {
+      _monthly = monthly;
+      _monthlyDirty = false;
+    });
+  }
+
+  /// The Monthly view's class/group chips: the same filter as the daily
+  /// view (shared selection), asking first when there are unsaved changes.
+  Future<void> _setMonthlyClassFilter(String classId, bool selected) async {
+    if (_monthlyDirty && !await confirmDiscardMonthlyChanges(context)) return;
+    if (!mounted) return;
+    setState(() {
+      if (selected) {
+        _selectedClassIds.add(classId);
+      } else {
+        _selectedClassIds.remove(classId);
+      }
+      _monthlyDirty = false;
+    });
+  }
+
+  Widget _viewSelector() => Wrap(
+        spacing: 12,
+        children: [
+          ChoiceChip(
+            key: const Key('attendance-view-daily'),
+            label: const Text('Daily Attendance'),
+            selected: !_monthly,
+            onSelected: (_) => _setMonthly(false),
+          ),
+          ChoiceChip(
+            key: const Key('attendance-view-monthly'),
+            label: const Text('Monthly Attendance'),
+            selected: _monthly,
+            onSelected: (_) => _setMonthly(true),
+          ),
+        ],
+      );
+
+  Widget _buildMonthlyBody(List<QueryDocumentSnapshot<Map<String, dynamic>>> filteredStudents) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Attendance',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Review and manage a whole month of student attendance.',
+          style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 20),
+        _viewSelector(),
+        const SizedBox(height: 24),
+        const Text(
+          'Class / Group',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final doc in _classes)
+              FilterChip(
+                selected: _selectedClassIds.contains(doc.id),
+                label: Text(doc.data()['name']?.toString() ?? ''),
+                onSelected: (selected) => _setMonthlyClassFilter(doc.id, selected),
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        if (_errorMessage != null) ...[
+          Text(_errorMessage!, style: const TextStyle(color: Colors.red)),
+          const SizedBox(height: 12),
+        ],
+        if (_loading)
+          const Center(child: CircularProgressIndicator())
+        else
+          MonthlyAttendanceView(
+            // A new class/group selection starts a fresh view (any unsaved
+            // changes were discarded with the administrator's consent).
+            key: ValueKey('monthly-${(_selectedClassIds.toList()..sort()).join(',')}'),
+            students: filteredStudents,
+            classNameOf: _classNameFor,
+            leaveService: _leaveService,
+            onDirtyChanged: (dirty) => _monthlyDirty = dirty,
+          ),
+      ],
+    );
+  }
+
   Widget _buildBody(BuildContext context) {
     final filteredStudents = _students.where((doc) {
       if (_selectedClassIds.isEmpty) return true;
@@ -327,6 +434,8 @@ class _AdminAttendanceManagementScreenState
         doc.data()['classId']?.toString() ?? '',
       );
     }).toList();
+
+    if (_monthly) return _buildMonthlyBody(filteredStudents);
 
     final filteredStaff = _staff;
 
@@ -351,6 +460,8 @@ class _AdminAttendanceManagementScreenState
           'Manage daily attendance for students and staff.',
           style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
         ),
+        const SizedBox(height: 20),
+        _viewSelector(),
         const SizedBox(height: 20),
         const Text(
           'Attendance Summary',

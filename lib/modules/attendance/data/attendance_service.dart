@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../admin/settings/models/academic_year_date_range.dart';
+import 'monthly_attendance.dart';
 
 class AttendanceService {
   AttendanceService({
@@ -240,6 +241,86 @@ class AttendanceService {
     final dateKey = dateKeyFor(selectedDate);
     final docId = _attendanceId(dateKey, entityType, entityId);
     await _attendance.doc(docId).delete();
+  }
+
+  /// Monthly attendance (Admin Attendance → Monthly): every **student**
+  /// record dated within [month] (`yyyy`, `1–12`), as studentId → dateKey →
+  /// record. Reuses [getAttendanceHistoryMap]'s single, index-free `date`
+  /// range query (one read per stored record of the month) and keeps the
+  /// student records; nothing is written and no record is changed.
+  Future<Map<String, Map<String, Map<String, dynamic>>>> getStudentAttendanceForMonth({
+    required int year,
+    required int month,
+  }) async {
+    final records = await getAttendanceHistoryMap(
+      startDate: DateTime(year, month, 1),
+      endDate: DateTime(year, month + 1, 0),
+    );
+    final byStudent = <String, Map<String, Map<String, dynamic>>>{};
+    for (final data in records.values) {
+      if (data['entityType']?.toString() != 'student') continue;
+      final studentId = data['entityId']?.toString() ?? '';
+      final date = data['date']?.toString() ?? '';
+      if (studentId.isEmpty || date.isEmpty) continue;
+      (byStudent[studentId] ??= {})[date] = data;
+    }
+    return byStudent;
+  }
+
+  /// Monthly attendance's save of one changed cell, which never overwrites
+  /// someone else's change: in one transaction it reads the record (same
+  /// deterministic id as every other path), and only if its status is still
+  /// [expectedStatus] (`present`, `absent` or `not_marked` for no record —
+  /// what the administrator loaded) writes [status] — with exactly the
+  /// fields [saveAdminAttendance] writes — or, for `not_marked`, deletes the
+  /// record as [clearAdminAttendance] does. Otherwise nothing is written and
+  /// the record's current status is returned as a conflict.
+  Future<AdminAttendanceSaveOutcome> saveAdminAttendanceIfUnchanged({
+    required String entityType,
+    required String entityId,
+    required String entityName,
+    required String classId,
+    required String expectedStatus,
+    required String status,
+    required DateTime selectedDate,
+    required String markedBy,
+  }) async {
+    const statuses = {MonthlyAttendanceStatus.present, MonthlyAttendanceStatus.absent, MonthlyAttendanceStatus.notMarked};
+    if (!statuses.contains(status) || !statuses.contains(expectedStatus)) {
+      throw ArgumentError('Attendance status must be present, absent or not_marked.');
+    }
+    final dateKey = dateKeyFor(selectedDate);
+    final docRef = _attendance.doc(_attendanceId(dateKey, entityType, entityId));
+    final isToday = dateKey == _dateKey();
+    return _firestore.runTransaction((txn) async {
+      final snapshot = await txn.get(docRef);
+      final current = MonthlyAttendanceStatus.fromRecord(snapshot.exists ? snapshot.data() : null);
+      if (current != expectedStatus) return AdminAttendanceSaveOutcome.conflict(current);
+      if (status == MonthlyAttendanceStatus.notMarked) {
+        if (snapshot.exists) txn.delete(docRef);
+        return const AdminAttendanceSaveOutcome.saved();
+      }
+      // The same fields saveAdminAttendance writes.
+      final data = <String, dynamic>{
+        'entityType': entityType,
+        'entityId': entityId,
+        'entityName': entityName,
+        'classId': classId,
+        'date': dateKey,
+        'attendanceDate': dateKey,
+        'dateKey': dateKey.replaceAll('-', ''),
+        'markedBy': markedBy,
+        'markedByRole': 'admin',
+        'source': 'admin',
+        'isBackdated': !isToday,
+        'status': status,
+        'environment': _environmentTag(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+      if (!snapshot.exists) data['createdAt'] = FieldValue.serverTimestamp();
+      txn.set(docRef, data, SetOptions(merge: true));
+      return const AdminAttendanceSaveOutcome.saved();
+    });
   }
 
   Future<int> getStudentCount({List<String> classIds = const []}) async {
@@ -648,6 +729,22 @@ class AttendanceService {
       email: email,
     );
   }
+}
+
+/// What [AttendanceService.saveAdminAttendanceIfUnchanged] did: saved, or
+/// refused because the record had changed to [currentStatus].
+class AdminAttendanceSaveOutcome {
+  const AdminAttendanceSaveOutcome.saved()
+      : conflict = false,
+        currentStatus = null;
+
+  const AdminAttendanceSaveOutcome.conflict(String this.currentStatus) : conflict = true;
+
+  final bool conflict;
+
+  /// The record's status when it conflicted (`present`, `absent` or
+  /// `not_marked`).
+  final String? currentStatus;
 }
 
 class AttendanceOverview {
