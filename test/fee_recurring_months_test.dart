@@ -25,6 +25,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_structure_dialog.dart
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 /// Counts batches, and can fail the [failOn]th commit.
 class _CountingFirestore extends BufferedTransactionFirestore {
@@ -441,7 +443,12 @@ void main() {
     testWidgets('Collections opens first; the tabs are Collections, Receipts, Dues, Assignments, Structures, Students', (tester) async {
       await seed();
       await pumpFees(tester);
-      final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).toList();
+      // Monthly Fees is the main tab that opens; the views under it keep
+      // their order.
+      bool selected(String k) => tester.widget<Semantics>(find.descendant(of: key(k), matching: find.byType(Semantics)).first).properties.selected!;
+      expect(selected('fees-main-tab-monthly'), isTrue);
+      expect(selected('fees-main-tab-term'), isFalse);
+      final chips = tester.widgetList<ChoiceChip>(find.descendant(of: key('fees-secondary-tabs'), matching: find.byType(ChoiceChip))).toList();
       expect([for (final c in chips) (c.label as Text).data], ['Collections', 'Receipts', 'Dues', 'Assignments', 'Structures', 'Students', 'Reports'], reason: 'Reports is added after the existing tabs');
       expect(chips.first.selected, isTrue);
       expect(key('fees-collections-search'), findsOneWidget);
@@ -471,12 +478,15 @@ void main() {
       expect(find.byType(FeeStructureDialog), findsOneWidget);
     });
 
-    testWidgets('All Months: the current month first (even empty), the rest in date order, then term fees and Month not recorded', (tester) async {
+    testWidgets('All Months: the current month first (even empty), the rest newest first, then Month not recorded; term fees in their own tab', (tester) async {
       await seed();
       await pumpFees(tester, tab: 'Assignments');
       expect(headings(tester, 'assignments'), [
-        'November 2026 – Current Month', 'September 2026', 'October 2026', 'December 2026', 'January 2027', 'Term and One-time Fees', 'Month not recorded',
+        'November 2026 – Current Month', 'January 2027', 'December 2026', 'October 2026', 'September 2026', 'Month not recorded',
       ]);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(headings(tester, 'assignments'), ['Term and One-time Fees']);
+      await openFeesMainTab(tester, FeeCategory.monthly);
       expect(key('fees-assignments-section-empty-2026-11'), findsOneWidget);
       expect(find.text('Nothing for November 2026.'), findsOneWidget);
       await tap(tester, find.widgetWithText(ChoiceChip, 'Collections'));
@@ -488,10 +498,13 @@ void main() {
       await seed();
       await pumpFees(tester, tab: 'Collections');
       await chooseFilter(tester, 'month', 'October 2026');
-      expect(headings(tester, 'collections'), ['October 2026 – Selected Month', 'Term and One-time Fees']);
+      expect(headings(tester, 'collections'), ['October 2026 – Selected Month']);
       expect(find.text('Student s1'), findsOneWidget, reason: 'October only, not September or December');
       expect(find.text('Student s2'), findsOneWidget, reason: 'October; the older one with no month is not shown');
+      expect(find.text('Dev'), findsNothing, reason: 'the Term fee is under Term & One-time Fees');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(find.text('Dev'), findsOneWidget, reason: 'the Term fee is never hidden by a month');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       await tap(tester, key('fees-filter-student'));
       await tap(tester, key('fees-student-option-s2'));
       expect(find.text('Student s1'), findsNothing);
@@ -503,9 +516,13 @@ void main() {
       expect(find.text('Student s2'), findsNothing);
       await tester.enterText(key('fees-collections-search'), '');
       await chooseFilter(tester, 'class', 'Mont 2');
-      expect(headings(tester, 'collections'), ['October 2026 – Selected Month', 'Term and One-time Fees']);
-      expect(key('fees-collections-section-empty-2026-10'), findsOneWidget, reason: 'the selected month leads, even when empty');
+      // Mont 2 has no October fee: the empty state says so (with Show all
+      // months), rather than an empty month heading.
+      expect(key('fees-collections-filter-empty'), findsOneWidget);
+      expect(key('fees-collections-month-clear'), findsOneWidget);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(find.text('Dev'), findsOneWidget);
+      await openFeesMainTab(tester, FeeCategory.monthly);
       await chooseFilter(tester, 'class', 'Mont 1');
       await tap(tester, key('fees-filter-student'));
       await tap(tester, key('fees-student-option-s3'));
@@ -521,10 +538,17 @@ void main() {
       await pumpFees(tester, tab: 'Receipts');
       expect(find.text('OLD-1'), findsNothing, reason: 'no assignment, so no academic year to place it in');
       await chooseFilter(tester, 'year', 'All Academic Years');
-      expect(headings(tester, 'receipts'), ['November 2026 – Current Month', 'October 2026', 'Term and One-time Fees', 'Not linked to a fee assignment']);
+      const unlinked = 'Unlinked Receipts (not in any fee category)';
+      expect(headings(tester, 'receipts'), ['November 2026 – Current Month', 'October 2026', unlinked]);
       expect(find.text('OLD-1'), findsOneWidget);
+      // Term & One-time Fees: the Term receipt; the unlinked one is listed
+      // in its own section here too, never counted as either category.
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(headings(tester, 'receipts'), ['Term and One-time Fees', unlinked]);
+      expect(find.text('OLD-1'), findsOneWidget);
+      await openFeesMainTab(tester, FeeCategory.monthly);
       await chooseFilter(tester, 'month', 'October 2026');
-      expect(headings(tester, 'receipts'), ['October 2026 – Selected Month', 'Term and One-time Fees'], reason: 'paid 2 November, for October; Term receipts stay');
+      expect(headings(tester, 'receipts'), ['October 2026 – Selected Month'], reason: 'paid 2 November, for October');
       expect(find.text('OLD-1'), findsNothing);
       expect(key('fees-receipts-unlinked'), findsOneWidget);
       expect(find.textContaining('All Months'), findsWidgets);
@@ -547,9 +571,14 @@ void main() {
       await pumpFees(tester);
       String card(String k) => tester.widget<Text>(find.descendant(of: key('fees-overview-$k'), matching: find.byType(Text)).at(1)).data!;
       await chooseFilter(tester, 'month', 'October 2026');
-      expect(card('expected'), '₹25,000', reason: 'two October assignments of ₹2,500, and the ₹20,000 Term fee (never hidden by a month)');
-      expect(card('collected'), '₹6,000');
+      // Together ₹25,000 / ₹6,000, as before: October's two ₹2,500 fees
+      // here, the ₹20,000 Term fee (never hidden by a month) on the other tab.
+      expect(card('expected'), '₹5,000', reason: 'two October assignments of ₹2,500');
+      expect(card('collected'), '₹1,000');
       expect(tester.widget<Text>(key('fees-overview-scope')).data, endsWith('• October 2026'));
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(card('expected'), '₹20,000', reason: 'the Term fee, never hidden by a month');
+      expect(card('collected'), '₹5,000');
     });
 
     for (final size in const [Size(1400, 1200), Size(800, 1400), Size(360, 900)]) {

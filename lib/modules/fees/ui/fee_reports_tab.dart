@@ -83,7 +83,7 @@ class _FeeReportsTabState extends ConsumerState<FeeReportsTab> {
     super.didUpdateWidget(old);
     if (old.reloadToken != widget.reloadToken) _read();
     if (old.filter.year != widget.filter.year || old.filter.classId != widget.filter.classId || old.filter.feeMonth != widget.filter.feeMonth ||
-        old.filter.studentId != widget.filter.studentId) {
+        old.filter.studentId != widget.filter.studentId || old.filter.category != widget.filter.category || old.filter.feeType != widget.filter.feeType) {
       _page = 0;
     }
   }

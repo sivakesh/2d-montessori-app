@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../../admin/settings/models/academic_year_model.dart';
+import 'fee_category.dart';
+import 'fee_report.dart' show FeePaymentStatus;
 import 'fee_receipt_model.dart';
 import 'fee_student.dart';
 import 'student_fee_assignment_model.dart';
@@ -29,9 +31,24 @@ import 'student_fee_assignment_model.dart';
 ///   whose assignment can't be found has no year or class to go by, so it
 ///   shows only under All Academic Years, All Classes and All Months
 ///   (matched by its own `studentId` for the Student filter).
+/// - Category, fee type and payment status (the main tabs and their
+///   filters; FeeCategory, FeeType, the Reports' FeePaymentStatus): unset by default, so
+///   every existing use behaves as before. A receipt follows its linked
+///   assignment; a receipt with no linked assignment belongs to no category
+///   and matches none of these.
 @immutable
 class FeeListFilter {
-  const FeeListFilter({this.year, this.classId, this.studentId, this.feeMonth, this.monthlyStructureIds = const {}});
+  const FeeListFilter({
+    this.year,
+    this.classId,
+    this.studentId,
+    this.feeMonth,
+    this.monthlyStructureIds = const {},
+    this.category,
+    this.feeType,
+    this.paymentStatus,
+    this.structureFeeTypes = const {},
+  });
 
   /// null: All Academic Years.
   final AcademicYearModel? year;
@@ -43,6 +60,29 @@ class FeeListFilter {
   final String? feeMonth;
 
   final Set<String> monthlyStructureIds;
+
+  /// The main tab; null: both (as before).
+  final FeeCategory? category;
+
+  /// Term & One-time Fees' type filter (the assignment's structure's type,
+  /// from [structureFeeTypes]); null: all types.
+  final FeeType? feeType;
+
+  /// null: every payment status.
+  final FeePaymentStatus? paymentStatus;
+
+  /// structure id → FeeType, for [feeType].
+  final Map<String, FeeType> structureFeeTypes;
+
+  /// Whether [a] is in the selected category, fee type and payment status
+  /// (the main tab and its filters; not year, class, student or month).
+  bool assignmentInScope(StudentFeeAssignmentModel a) =>
+      (category == null || FeeCategory.of(a, monthlyStructureIds) == category) &&
+      (feeType == null || structureFeeTypes[a.feeStructureId] == feeType) &&
+      (paymentStatus == null || feeAssignmentPaymentStatus(a) == paymentStatus);
+
+  /// Whether a scope filter (category, fee type or payment status) is set.
+  bool get hasScope => category != null || feeType != null || paymentStatus != null;
 
   /// Whether [a] is for [feeMonth]: its own month, or any month for a
   /// non-monthly fee (which has none).
@@ -64,12 +104,13 @@ class FeeListFilter {
       assignmentInYear(a) &&
       (classId == null || a.classId == classId) &&
       (studentId == null || a.studentId == studentId) &&
-      assignmentInMonth(a);
+      assignmentInMonth(a) &&
+      assignmentInScope(a);
 
   /// [linked] is the receipt's assignment, or null when it can't be found.
   bool matchesReceipt(FeeReceiptModel r, StudentFeeAssignmentModel? linked) {
     if (linked != null) return matchesAssignment(linked);
-    if (year != null || classId != null || feeMonth != null) return false;
+    if (year != null || classId != null || feeMonth != null || hasScope) return false;
     return studentId == null || r.studentId == studentId;
   }
 

@@ -24,6 +24,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_collection_dialog.dar
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 void main() {
   late BufferedTransactionFirestore firestore;
@@ -121,19 +123,28 @@ void main() {
     testWidgets('1–3, 5–7, 10. June: paid, part-paid and unpaid June fees with their status; Term, One-time and mixed fees in their own section; never July', (tester) async {
       await pumpFees(tester);
       await chooseMonth(tester, 'June 2026');
-      expect(headings(tester, 'collections'), ['June 2026 – Selected Month', 'Term and One-time Fees']);
+      // Monthly Fees: June only.
+      expect(headings(tester, 'collections'), ['June 2026 – Selected Month']);
       expect([for (final id in ['anu-jun', 'bala-jun', 'chitra-jun']) status(tester, ids[id]!)], ['Paid', 'Partially Paid', 'Unpaid']);
       expect(listed(ids['anu-jun']!), isTrue, reason: 'fully paid, still listed');
       expect(canCollect(ids['anu-jun']!), isFalse, reason: 'nothing left to collect');
       expect(canCollect(ids['bala-jun']!), isTrue);
       expect(canCollect(ids['chitra-jun']!), isTrue);
+      expect(listed(ids['anu-jul']!), isFalse, reason: 'a June filter never shows July');
+      for (final id in ['dev-term', 'dev-once', 'dev-mixed']) {
+        expect(listed(ids[id]!), isFalse, reason: '$id is not a monthly fee');
+      }
+      expect(find.text('Overdue'), findsNWidgets(2), reason: 'due 10 June with a balance: Bala and Chitra');
+      // Term & One-time Fees: Term, One-time and mixed fees in their own section.
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(headings(tester, 'collections'), ['Term and One-time Fees']);
       for (final id in ['dev-term', 'dev-once', 'dev-mixed']) {
         expect(listed(ids[id]!), isTrue, reason: id);
       }
       expect(status(tester, ids['dev-once']!), 'Paid');
       expect(canCollect(ids['dev-term']!), isTrue);
-      expect(listed(ids['anu-jul']!), isFalse, reason: 'a June filter never shows July');
-      expect(find.text('Overdue'), findsNWidgets(4), reason: 'due 10 June with a balance: Bala, Chitra, and Dev’s Term and mixed fees');
+      expect(listed(ids['bala-jun']!), isFalse, reason: 'monthly fees stay under Monthly Fees');
+      expect(find.text('Overdue'), findsNWidgets(2), reason: 'Dev’s Term and mixed fees (4 across both tabs)');
     });
 
     testWidgets('a paid row opens View Details with its payment', (tester) async {
@@ -146,7 +157,8 @@ void main() {
     testWidgets('4, 8, 9, 16. Collect opens the exact assignment (part-paid June, Term, One-time), saves once, and Finance gets one entry each', (tester) async {
       await pumpFees(tester);
       await chooseMonth(tester, 'June 2026');
-      for (final (id, amount) in [('bala-jun', '2000'), ('dev-term', '3000'), ('dev-mixed', '1600')]) {
+      for (final (id, amount, tab) in [('bala-jun', '2000', FeeCategory.monthly), ('dev-term', '3000', FeeCategory.termAndOneTime), ('dev-mixed', '1600', FeeCategory.termAndOneTime)]) {
+        await openFeesMainTab(tester, tab);
         await tap(tester, key('collection-collect-${ids[id]}'));
         final dialog = tester.widget<FeeCollectionDialog>(find.byType(FeeCollectionDialog));
         expect(dialog.assignment.id, ids[id], reason: 'the exact assignment, not another student’s');
@@ -164,9 +176,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(FeeCollectionDialog), findsNothing, reason: id);
       }
+      expect(status(tester, ids['dev-term']!), 'Partially Paid');
+      expect(status(tester, ids['dev-mixed']!), 'Paid');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       expect(status(tester, ids['bala-jun']!), 'Paid');
       expect(canCollect(ids['bala-jun']!), isFalse);
-      expect(status(tester, ids['dev-term']!), 'Partially Paid');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(status(tester, ids['dev-mixed']!), 'Paid');
       final ledger = (await tester.runAsync(() => firestore.collection('finance_ledger').get()))!.docs;
       expect(ledger.length, 6, reason: 'three earlier collections and three here, one entry each');
@@ -174,9 +189,11 @@ void main() {
       expect(receipts.length, 6);
     });
 
-    testWidgets('11. All Months: the current month first, months in order, Term and One-time Fees after', (tester) async {
+    testWidgets('11. All Months: the current month first, then the other months (newest first); Term and One-time Fees in their own tab', (tester) async {
       await pumpFees(tester);
-      expect(headings(tester, 'collections'), ['June 2026 – Current Month', 'July 2026', 'Term and One-time Fees']);
+      expect(headings(tester, 'collections'), ['June 2026 – Current Month', 'July 2026']);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(headings(tester, 'collections'), ['Term and One-time Fees']);
     });
 
     testWidgets('17. voiding a payment brings the balance back: status and Collect follow, and Dues lists it again', (tester) async {
@@ -198,35 +215,45 @@ void main() {
       await chooseMonth(tester, 'June 2026');
       expect(find.textContaining('Day Care • June 2026 • 3000'), findsOneWidget, reason: 'Anu’s payment');
       expect(find.textContaining('Day Care • June 2026 • 1000'), findsOneWidget, reason: 'Bala’s payment');
-      expect(find.textContaining('Admission Kit • 1500'), findsOneWidget);
       expect(find.textContaining('Chitra'), findsNothing, reason: 'no payment, no receipt');
-      expect(headings(tester, 'receipts'), ['June 2026 – Selected Month', 'Term and One-time Fees']);
+      expect(headings(tester, 'receipts'), ['June 2026 – Selected Month']);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(find.textContaining('Admission Kit • 1500'), findsOneWidget);
+      expect(find.textContaining('Day Care • June 2026'), findsNothing);
+      expect(headings(tester, 'receipts'), ['Term and One-time Fees']);
 
       await tap(tester, find.widgetWithText(ChoiceChip, 'Dues'));
-      expect(find.text('Due: 2000 • June 2026'), findsOneWidget);
-      expect(find.text('Due: 3000 • June 2026'), findsOneWidget);
-      expect(find.text('Anu'), findsNothing, reason: 'paid in full: not due');
       expect(find.text('Due: 8000'), findsOneWidget, reason: 'Term');
       expect(find.text('Due: 1600'), findsOneWidget, reason: 'mixed');
       expect(find.textContaining('Due: 1500'), findsNothing, reason: 'One-time paid');
+      await openFeesMainTab(tester, FeeCategory.monthly);
+      expect(find.text('Due: 2000 • June 2026'), findsOneWidget);
+      expect(find.text('Due: 3000 • June 2026'), findsOneWidget);
+      expect(find.text('Anu'), findsNothing, reason: 'paid in full: not due');
 
       await tap(tester, find.widgetWithText(ChoiceChip, 'Assignments'));
-      for (final t in ['Mont 1 • Day Care • June 2026', 'Mont 1 • Term Fees', 'Mont 1 • Admission Kit', 'Mont 1 • Care Plus Kit']) {
-        expect(find.text(t), findsWidgets, reason: t);
-      }
       expect(find.text('Mont 1 • Day Care • June 2026'), findsNWidgets(3));
       expect(find.text('Mont 1 • Day Care • July 2026'), findsNothing);
-      expect(headings(tester, 'assignments'), ['June 2026 – Selected Month', 'Term and One-time Fees']);
+      expect(headings(tester, 'assignments'), ['June 2026 – Selected Month']);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      for (final t in ['Mont 1 • Term Fees', 'Mont 1 • Admission Kit', 'Mont 1 • Care Plus Kit']) {
+        expect(find.text(t), findsWidgets, reason: t);
+      }
+      expect(headings(tester, 'assignments'), ['Term and One-time Fees']);
     });
 
     testWidgets('15. the overview and the list cover the same assignments, counted once', (tester) async {
       await pumpFees(tester);
       String card(String k) => tester.widget<Text>(find.descendant(of: key('fees-overview-$k'), matching: find.byType(Text)).at(1)).data!;
       await chooseMonth(tester, 'June 2026');
-      // June 3 × ₹3,000 + Term ₹8,000 + One-time ₹1,500 + mixed ₹1,600.
-      expect([card('expected'), card('collected'), card('outstanding')], ['₹20,100', '₹5,500', '₹14,600']);
-      final shown = [for (final id in ids.entries) if (id.key.contains('-') && !id.key.startsWith('r-') && listed(id.value)) id.key];
-      expect(shown.toSet(), {'anu-jun', 'bala-jun', 'chitra-jun', 'dev-term', 'dev-once', 'dev-mixed'});
+      // Together ₹20,100 / ₹5,500 / ₹14,600: June 3 × ₹3,000 here; Term
+      // ₹8,000 + One-time ₹1,500 + mixed ₹1,600 on the other tab.
+      Set<String> shown() => {for (final id in ids.entries) if (id.key.contains('-') && !id.key.startsWith('r-') && listed(id.value)) id.key};
+      expect([card('expected'), card('collected'), card('outstanding')], ['₹9,000', '₹4,000', '₹5,000']);
+      expect(shown(), {'anu-jun', 'bala-jun', 'chitra-jun'});
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect([card('expected'), card('collected'), card('outstanding')], ['₹11,100', '₹1,500', '₹9,600']);
+      expect(shown(), {'dev-term', 'dev-once', 'dev-mixed'});
       final all = (await tester.runAsync(fees.getAssignments))!;
       final o = FeeOverview.of(assignments: all, receipts: const [], filter: FeeListFilter(feeMonth: '2026-06', monthlyStructureIds: const {'care'}), today: DateTime(2026, 6, 20));
       expect([o.totalExpected, o.totalCollected, o.outstanding], [20100, 5500, 14600]);

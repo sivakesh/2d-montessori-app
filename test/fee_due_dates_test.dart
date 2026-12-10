@@ -25,6 +25,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_structure_dialog.dart
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 FeeStructureModel _structure(List<FeeComponentModel> components) => FeeStructureModel.fromMap('x', {'name': 'S', 'components': [for (final c in components) c.toMap()]});
 FeeComponentModel _monthly({int? day, double amount = 3000}) => FeeComponentModel(name: 'Care', amount: amount, frequency: 'monthly', dueDayOfMonth: day, isOptional: false);
@@ -482,17 +484,22 @@ void main() {
     testWidgets('6, 28. Assignments, Collections and Dues show the due date, an Overdue label with its balance, or "Due date not set"', (tester) async {
       final ids = await seed();
       await pumpFees(tester, 'Assignments', clock: () => DateTime(2026, 11, 6));
-      expect(key('fees-overdue-${ids['anu-term']}'), findsOneWidget);
-      expect(find.text('Overdue • due 1 Jul 2026 • outstanding 15000'), findsOneWidget, reason: 'partly paid, still overdue');
+      // Monthly Fees.
       expect(find.text('Overdue • due 5 Sep 2026 • outstanding 3000'), findsOneWidget);
-      expect(find.text('Due 1 Dec 2026'), findsOneWidget);
       expect(find.text('Due 5 Aug 2026'), findsOneWidget, reason: 'paid: not overdue');
       expect(key('fees-overdue-${ids['paid']}'), findsNothing);
       expect(find.text('Due date not set'), findsOneWidget);
+      // Term & One-time Fees.
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(key('fees-overdue-${ids['anu-term']}'), findsOneWidget);
+      expect(find.text('Overdue • due 1 Jul 2026 • outstanding 15000'), findsOneWidget, reason: 'partly paid, still overdue');
+      expect(find.text('Due 1 Dec 2026'), findsOneWidget);
       for (final t in ['Collections', 'Dues']) {
         await tap(tester, find.widgetWithText(ChoiceChip, t));
+        await openFeesMainTab(tester, FeeCategory.termAndOneTime);
         expect(find.text('Overdue • due 1 Oct 2026 • outstanding 20000'), findsOneWidget, reason: t);
         expect(key('fees-overdue-${ids['bala']}'), findsOneWidget, reason: t);
+        await openFeesMainTab(tester, FeeCategory.monthly);
         expect(find.text('Due date not set'), findsOneWidget, reason: t);
       }
       await tap(tester, find.widgetWithText(ChoiceChip, 'Students'));
@@ -502,25 +509,35 @@ void main() {
     testWidgets('21–24. Overdue Students: distinct students, following year, class (as recorded on the assignment) and student', (tester) async {
       await seed();
       await pumpFees(tester, 'Assignments', clock: () => DateTime(2026, 11, 6));
-      expect(overdueCard(tester), '2', reason: 'Anu once for two overdue; Bala');
+      // [Monthly Fees, Term & One-time Fees]: each tab counts its own fees'
+      // distinct students (the single card's figure was the distinct
+      // students across both).
+      Future<List<String>> both() async {
+        await openFeesMainTab(tester, FeeCategory.monthly);
+        final monthly = overdueCard(tester);
+        await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+        return [monthly, overdueCard(tester)];
+      }
+      expect(await both(), ['1', '2'], reason: 'Anu’s September fee; Anu once for her Term fee, and Bala (2 distinct overall)');
       expect(find.text('Distinct students with an overdue balance'), findsOneWidget);
       await chooseFilter(tester, 'year', 'All Academic Years');
-      expect(overdueCard(tester), '3', reason: 'Chitra’s overdue fee from last year');
+      expect(await both(), ['1', '3'], reason: 'Chitra’s overdue Term fee from last year');
       await chooseFilter(tester, 'class', 'Mont 2');
-      expect(overdueCard(tester), '0', reason: 'Chitra is in Mont 2 now, but her overdue fee was recorded under Mont 1');
+      expect(await both(), ['0', '0'], reason: 'Chitra is in Mont 2 now, but her overdue fee was recorded under Mont 1');
       await chooseFilter(tester, 'class', 'Mont 1');
-      expect(overdueCard(tester), '3');
+      expect(await both(), ['1', '3']);
       await tap(tester, key('fees-filter-student'));
       await tap(tester, key('fees-student-option-s1'));
-      expect(overdueCard(tester), '1');
+      expect(await both(), ['1', '1']);
       await tap(tester, key('fees-filter-reset'));
-      expect(overdueCard(tester), '2');
+      expect(await both(), ['1', '2']);
     });
 
     testWidgets('25. the card moves to the new day at local midnight while the screen is open', (tester) async {
       await fees.assignFee(single('s1', 'term', dueDate: DateTime(2026, 11, 6), total: 20000));
       var now = DateTime(2026, 11, 6, 23, 59, 30);
       await pumpFees(tester, 'Assignments', clock: () => now);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(overdueCard(tester), '0', reason: 'due today');
       now = DateTime(2026, 11, 7, 0, 0, 1);
       await tester.pump(const Duration(seconds: 32));
@@ -538,6 +555,7 @@ void main() {
       expect(tester.widget<Text>(find.descendant(of: key('student-history-due-date-${ids['legacy']}'), matching: find.byType(Text)).last).data, 'Due date not set');
       await tap(tester, key('student-history-close'));
       await tap(tester, find.widgetWithText(ChoiceChip, 'Collections'));
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       final before = firestore.dump();
       await tap(tester, key('collection-view-details-${ids['bala']}'));
       expect(key('collection-details-overdue-${ids['bala']}'), findsOneWidget);

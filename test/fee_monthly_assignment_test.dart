@@ -24,6 +24,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_assignment_dialog.dar
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 void main() {
   // ---------------------------------------------------------------- FeeMonth
@@ -339,7 +341,9 @@ void main() {
       expect(find.text('Mont 1 • Day Care • January 2027'), findsOneWidget);
       expect(find.text('Mont 1 • Day Care • February 2027'), findsOneWidget);
       expect(find.text('Mont 1 • Day Care • month not recorded'), findsOneWidget);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(find.text('Mont 1 • Term Fees'), findsOneWidget, reason: 'non-monthly unchanged');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       await tester.enterText(find.byType(TextField).first, 'february');
       await tester.pumpAndSettle();
       expect(find.text('Mont 1 • Day Care • February 2027'), findsOneWidget);
@@ -349,6 +353,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Due: 3000 • January 2027'), findsOneWidget);
       expect(find.text('Due: 2000 • February 2027'), findsOneWidget, reason: 'each month’s own balance');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(find.text('Due: 20000'), findsOneWidget);
     });
 

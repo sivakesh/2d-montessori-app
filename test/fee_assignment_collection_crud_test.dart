@@ -25,6 +25,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:montessori_app/modules/fees/services/fee_service.dart';
 import 'package:montessori_app/modules/fees/ui/admin_fees_screen.dart';
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 /// FinanceService's own constructor eagerly touches
 /// FirebaseFirestore.instance when no firestore is supplied, so every
@@ -461,7 +463,11 @@ void main() {
         ProviderScope(child: MaterialApp(home: AdminFeesScreen(service: service))),
       );
       await tester.pumpAndSettle();
-      // Receipts tab.
+      // Term & One-time Fees: these records are not monthly (Monthly Fees opens first).
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      // Receipts tab (scrolled to: the main tabs sit above it).
+      await tester.ensureVisible(find.text('Receipts'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Receipts'));
       await tester.pumpAndSettle();
     }

@@ -36,6 +36,8 @@ import 'fee_reports_tab.dart';
 import 'dialogs/fee_collection_details_dialog.dart';
 import 'dialogs/fee_collection_dialog.dart';
 import 'dialogs/fee_receipt_view_dialog.dart';
+import '../models/fee_category.dart';
+import '../models/fee_report.dart' show FeePaymentStatus;
 import 'dialogs/fee_structure_dialog.dart';
 import 'dialogs/student_fee_history_dialog.dart';
 
@@ -95,8 +97,18 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
   String? _classId;
   String? _studentId;
 
-  /// Fee Month filter (`YYYY-MM`); null: All Months.
+  /// Fee Month filter (`YYYY-MM`); null: All Months. Monthly Fees only.
   String? _feeMonth;
+
+  /// The main tab: Monthly Fees (the default) or Term & One-time Fees.
+  /// Every secondary view, the overview and Reports show its fees only.
+  FeeCategory _mainTab = FeeCategory.monthly;
+
+  /// Term & One-time Fees' type filter; null: All.
+  FeeType? _feeType;
+
+  /// Payment status filter (both tabs); null: All.
+  FeePaymentStatus? _paymentStatus;
 
   /// Monthly Fee Collection drill-down: the payment month (`YYYY-MM`) whose
   /// receipts the Receipts tab lists, by payment date; null: the normal
@@ -284,10 +296,22 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
 
   AcademicYearModel? get _selectedYear => _years.where((y) => y.id == _yearKey).firstOrNull;
 
-  FeeListFilter get _filter =>
-      FeeListFilter(year: _selectedYear, classId: _classId, studentId: _studentId, feeMonth: _feeMonth, monthlyStructureIds: _monthlyStructureIds);
+  bool get _onMonthly => _mainTab == FeeCategory.monthly;
 
-  bool get _filtersAtDefault => _yearKey == _defaultYearKey && _classId == null && _studentId == null && _feeMonth == null;
+  FeeListFilter get _filter => FeeListFilter(
+        year: _selectedYear,
+        classId: _classId,
+        studentId: _studentId,
+        feeMonth: _onMonthly ? _feeMonth : null,
+        monthlyStructureIds: _monthlyStructureIds,
+        category: _mainTab,
+        feeType: _onMonthly ? null : _feeType,
+        paymentStatus: _paymentStatus,
+        structureFeeTypes: _structureFeeTypes,
+      );
+
+  bool get _filtersAtDefault =>
+      _yearKey == _defaultYearKey && _classId == null && _studentId == null && _feeMonth == null && _feeType == null && _paymentStatus == null;
 
   /// Fee Month options: the months recorded on the assignments of the
   /// selected academic year, in order.
@@ -328,6 +352,18 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
     return _monthlyIds;
   }
 
+  List<FeeStructureModel>? _typesFor;
+  Map<String, FeeType> _types = const {};
+
+  /// structure id → FeeType (Term & One-time Fees' type filter).
+  Map<String, FeeType> get _structureFeeTypes {
+    if (!identical(_typesFor, _structures)) {
+      _typesFor = _structures;
+      _types = FeeType.byStructure(_structures);
+    }
+    return _types;
+  }
+
   bool _isMonthlyAssignment(StudentFeeAssignmentModel a) => _monthlyStructureIds.contains(a.feeStructureId);
 
   /// [a]'s month section: its stored fee month; an older Monthly one with
@@ -335,21 +371,22 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
   String _sectionOfAssignment(StudentFeeAssignmentModel a) =>
       a.feeMonth.isNotEmpty ? a.feeMonth : (_isMonthlyAssignment(a) ? _noMonthSection : _notMonthlySection);
 
-  /// The section order: the selected month, then Term and One-time Fees
-  /// (never hidden by a month); or, for All Months, the current month
-  /// first (always), every other month in date order, Term and One-time
-  /// Fees, receipts with no assignment, and Month not recorded last.
+  /// The section order. Monthly Fees: the selected month; or, for All
+  /// Months, the current month first (always), every other month newest
+  /// first, then Month not recorded. Term & One-time Fees: one section.
+  /// Unlinked Receipts (no fee category) always come last.
   List<String> _sectionOrder(Iterable<String> present) {
+    if (!_onMonthly) return [_notMonthlySection, _unlinkedSection];
     final month = _feeMonth;
-    if (month != null) return [month, _notMonthlySection];
+    if (month != null) return [month, _unlinkedSection];
     final current = _currentFeeMonth;
-    final months = {for (final k in present) if (!k.startsWith('~') && k != current) k}.toList()..sort();
-    return [current, ...months, _notMonthlySection, _unlinkedSection, _noMonthSection];
+    final months = {for (final k in present) if (!k.startsWith('~') && k != current) k}.toList()..sort((a, b) => b.compareTo(a));
+    return [current, ...months, _noMonthSection, _unlinkedSection];
   }
 
   String _sectionTitle(String key) => switch (key) {
         _notMonthlySection => 'Term and One-time Fees',
-        _unlinkedSection => 'Not linked to a fee assignment',
+        _unlinkedSection => 'Unlinked Receipts (not in any fee category)',
         _noMonthSection => 'Month not recorded',
         _ when key == _feeMonth => '${FeeMonth.label(key)} – Selected Month',
         _ when key == _currentFeeMonth => '${FeeMonth.label(key)} – Current Month',
@@ -410,11 +447,102 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
   String get _scopeLabel {
     final student = _studentId == null ? null : _allStudentOptions.where((s) => s.id == _studentId).firstOrNull;
     return [
+      _mainTab.label,
       _selectedYear?.name ?? 'All academic years',
       _classId == null ? 'All classes' : (_classOptions[_classId] ?? 'Unknown class'),
       student == null ? 'All students' : (student.admissionNo.isEmpty ? student.name : '${student.name} (${student.admissionNo})'),
-      _feeMonth == null ? 'All months' : FeeMonth.label(_feeMonth!),
+      if (_onMonthly) _feeMonth == null ? 'All months' : FeeMonth.label(_feeMonth!),
+      if (!_onMonthly && _feeType != null) _feeType!.label,
+      if (_paymentStatus != null) switch (_paymentStatus!) { FeePaymentStatus.unpaid => 'Pending', FeePaymentStatus.partial => 'Partially paid', final s => s.label },
     ].join(' • ');
+  }
+
+  // Memo for [_consolidated]: rebuilt only when the records or the
+  // year/class/student filters change (never when the tab, fee month, fee
+  // type or payment status does).
+  (Object?, Object?, String?, String?, String?)? _consolidatedKey;
+  FeeOverview? _consolidatedValue;
+
+  /// The Consolidated Collection Overview: every Monthly, Term and One-time
+  /// assignment matching only the shared Academic Year, Class and Student
+  /// filters — the same FeeOverview sums the category overviews use, so the
+  /// two tabs' figures add up to exactly these (each assignment belongs to
+  /// one tab, and is counted once: payments are already in its paidAmount).
+  FeeOverview get _consolidated {
+    final key = (_assignments, _monthlyStructureIds, _selectedYear?.id, _classId, _studentId);
+    final cached = _consolidatedValue;
+    final previous = _consolidatedKey;
+    if (cached != null &&
+        previous != null &&
+        identical(previous.$1, key.$1) &&
+        identical(previous.$2, key.$2) &&
+        previous.$3 == key.$3 &&
+        previous.$4 == key.$4 &&
+        previous.$5 == key.$5) {
+      return cached;
+    }
+    _consolidatedKey = key;
+    return _consolidatedValue = FeeOverview.of(
+      assignments: _assignments,
+      // Receipts are not summed here: collections are each assignment's paidAmount.
+      receipts: const [],
+      filter: FeeListFilter(year: _selectedYear, classId: _classId, studentId: _studentId, monthlyStructureIds: _monthlyStructureIds),
+      today: widget.clock(),
+    );
+  }
+
+  /// The Consolidated Collection Overview (always both categories).
+  Widget _buildConsolidated() {
+    final o = _consolidated;
+    final student = _studentId == null ? null : _allStudentOptions.where((s) => s.id == _studentId).firstOrNull;
+    final scope = [
+      _selectedYear?.name ?? 'All academic years',
+      _classId == null ? 'All classes' : (_classOptions[_classId] ?? 'Unknown class'),
+      student == null ? 'All students' : (student.admissionNo.isEmpty ? student.name : '${student.name} (${student.admissionNo})'),
+    ].join(' • ');
+    final cards = [
+      FeeSummaryCard(key: const Key('fees-consolidated-expected'), label: 'Total Expected', value: _formatCurrency(o.totalExpected), icon: Icons.receipt_long, color: AppColors.primary),
+      FeeSummaryCard(key: const Key('fees-consolidated-collected'), label: 'Total Collected', value: _formatCurrency(o.totalCollected), icon: Icons.payments, color: AppColors.primary),
+      FeeSummaryCard(key: const Key('fees-consolidated-outstanding'), label: 'Total Outstanding', value: _formatCurrency(o.outstanding), icon: Icons.warning, color: Colors.orange),
+      FeeSummaryCard(key: const Key('fees-consolidated-percent'), label: 'Collection %', value: '${o.collectionPercent.toStringAsFixed(1)}%', icon: Icons.show_chart, color: AppColors.primary),
+      FeeSummaryCard(key: const Key('fees-consolidated-students'), label: 'Students with a Balance', value: '${o.studentsWithBalance}', icon: Icons.people_outline, color: Colors.deepOrange),
+    ];
+    return Container(
+      key: const Key('fees-consolidated'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Consolidated Collection Overview', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+          const SizedBox(height: 2),
+          Text(
+            'All fees — Monthly, Term and One-time • $scope. Not affected by the tab, Fee Month, fee type or payment status.',
+            key: const Key('fees-consolidated-scope'),
+            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final columns = width >= 1100 ? 5 : width >= 700 ? 3 : width >= 420 ? 2 : 1;
+              return GridView.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns, mainAxisSpacing: 12, crossAxisSpacing: 12, mainAxisExtent: 88),
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: cards.length,
+                itemBuilder: (context, i) => cards[i],
+              );
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   /// The overview cards for the filters (FeeOverview: same definitions as
@@ -425,6 +553,7 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
     final todayScope = [
       DateFormat('MMM d, yyyy').format(today),
       if (_selectedYear != null) 'any academic year',
+      'all fee categories',
     ].join(' • ');
     return Column(
       key: const Key('fees-overview'),
@@ -450,6 +579,14 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
               value: '${o.collectionPercent.toStringAsFixed(1)}%',
               icon: Icons.show_chart,
               subtitle: 'Collected ÷ expected, same assignments',
+            ),
+            FeeSummaryCard(
+              key: const Key('fees-overview-students-balance'),
+              label: 'Students with a Balance',
+              value: '${o.studentsWithBalance}',
+              icon: Icons.people_outline,
+              color: Colors.deepOrange,
+              subtitle: 'Distinct students unpaid or partially paid',
             ),
           ],
         ),
@@ -573,7 +710,9 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
         'Academic Year: ${_selectedYear?.name ?? 'All Academic Years'}',
         'Class: ${_classId == null ? 'All Classes' : (_classNames[_classId] ?? _classId)}',
         if (_studentId != null) 'Student: ${_allStudentOptions.where((s) => s.id == _studentId).firstOrNull?.name ?? _studentId}',
-        'Fee Month: ${_feeMonth == null ? 'All Months' : FeeMonth.label(_feeMonth!)}',
+        'Fees: ${_mainTab.label}',
+        if (_onMonthly) 'Fee Month: ${_feeMonth == null ? 'All Months' : FeeMonth.label(_feeMonth!)}',
+        if (!_onMonthly) 'Fee Type: ${_feeType?.label ?? 'All'}',
       ];
 
   /// What the filters mean on the current tab.
@@ -600,8 +739,9 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
       selectedStudent: selected,
       isDefault: _filtersAtDefault,
       months: _monthOptions,
-      feeMonth: _feeMonth,
-      onMonthChanged: (m) => _changeFilter(() => _feeMonth = m),
+      feeMonth: _onMonthly ? _feeMonth : null,
+      // Fee Month belongs to Monthly Fees; Term & One-time Fees have none.
+      onMonthChanged: _onMonthly ? (m) => _changeFilter(() => _feeMonth = m) : null,
       onYearChanged: (key) => _changeFilter(() {
             _yearKey = key;
             // A month the new year has no assignments for is cleared.
@@ -620,6 +760,8 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
         _classId = null;
         _studentId = null;
         _feeMonth = null;
+        _feeType = null;
+        _paymentStatus = null;
       });
 
   /// Shows the Receipts tab and opens [receiptId]'s Edit Collection dialog
@@ -837,11 +979,19 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
+                  _buildConsolidated(),
+                  const SizedBox(height: 20),
+                  _buildMainTabs(),
+                  const SizedBox(height: 16),
                   _buildFilterBar(),
+                  _buildScopeFilters(),
+                  const SizedBox(height: 16),
                   _buildOverview(),
                   const SizedBox(height: 24),
-                  Wrap(
+                  KeyedSubtree(
+                    key: const Key('fees-secondary-tabs'),
+                    child: Wrap(
                     key: _tabsKey,
                     spacing: 8,
                     runSpacing: 8,
@@ -856,6 +1006,7 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
                       );
                     }).toList(),
                   ),
+                  ),
                   const SizedBox(height: 16),
                   _buildTab(),
                   // Reserves clearance so the last row can scroll
@@ -864,6 +1015,89 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  /// The two main tabs: Term & One-time Fees and Monthly Fees.
+  Widget _buildMainTabs() {
+    void select(FeeCategory tab) {
+      if (tab == _mainTab) return;
+      _changeFilter(() {
+        _mainTab = tab;
+        _paymentMonth = null;
+      });
+    }
+
+    final tabs = [
+      _MainTabButton(
+        key: const Key('fees-main-tab-term'),
+        label: FeeCategory.termAndOneTime.label,
+        icon: Icons.event_note_outlined,
+        selected: !_onMonthly,
+        onTap: () => select(FeeCategory.termAndOneTime),
+      ),
+      _MainTabButton(
+        key: const Key('fees-main-tab-monthly'),
+        label: FeeCategory.monthly.label,
+        icon: Icons.calendar_month_outlined,
+        selected: _onMonthly,
+        onTap: () => select(FeeCategory.monthly),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth < 420
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [tabs[0], const SizedBox(height: 8), tabs[1]])
+          : Row(children: [Expanded(child: tabs[0]), const SizedBox(width: 12), Expanded(child: tabs[1])]),
+    );
+  }
+
+  /// The main tab's own filters: payment status (both tabs) and, on Term &
+  /// One-time Fees, the fee type.
+  Widget _buildScopeFilters() {
+    const label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textSecondary);
+    Widget chip<T>(String key, String text, T? value, T? current, void Function(T?) onSelected) => ChoiceChip(
+          key: Key(key),
+          label: Text(text),
+          selected: value == current,
+          onSelected: (_) => _changeFilter(() => onSelected(value)),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('Payment status', style: label),
+              chip<FeePaymentStatus>('fees-payment-status-all', 'All', null, _paymentStatus, (v) => _paymentStatus = v),
+              for (final (s, text) in const [(FeePaymentStatus.paid, 'Paid'), (FeePaymentStatus.partial, 'Partially paid'), (FeePaymentStatus.unpaid, 'Pending')])
+                chip<FeePaymentStatus>('fees-payment-status-${s.name}', text, s, _paymentStatus, (v) => _paymentStatus = v),
+            ],
+          ),
+          if (!_onMonthly) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('Fee type', style: label),
+                chip<FeeType>('fees-type-all', 'All', null, _feeType, (v) => _feeType = v),
+                for (final t in const [FeeType.term, FeeType.oneTime, FeeType.mixed]) chip<FeeType>('fees-type-${t.name}', t.label, t, _feeType, (v) => _feeType = v),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Admission, Annual or Registration fees are structure names, not fee types: search the list by structure name to find them.',
+              key: Key('fees-type-note'),
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -930,6 +1164,7 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
           return _FeeListCard(
             icon: Icons.receipt_long_outlined,
             title: s.name,
+            badge: _FeeTypeTag(key: Key('fees-structure-type-${s.id}'), type: FeeType.ofStructure(s)),
             subtitleLines: ['$academicYearLabel • ${s.components.length} components • $frequencySummary'],
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1177,7 +1412,7 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
     final yearLabel = year?.name ?? 'all years';
     final assignmentsByStudent = <String, List<StudentFeeAssignmentModel>>{};
     for (final a in _assignments) {
-      if (filter.assignmentInYear(a)) (assignmentsByStudent[a.studentId] ??= []).add(a);
+      if (filter.assignmentInYear(a) && filter.assignmentInScope(a)) (assignmentsByStudent[a.studentId] ??= []).add(a);
     }
     final narrow = MediaQuery.sizeOf(context).width < AppSizes.mobileBreakpoint;
     return _pagedList<FeeStudent>(
@@ -1220,11 +1455,28 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
     );
   }
 
+  /// Receipts with no linked fee assignment that the Unlinked Receipts
+  /// section shows: they have no academic year, class, month, category or
+  /// status, so they appear only with none of those filters chosen
+  /// (matched by their own student for the Student filter) — in either
+  /// tab, never counted as either category.
+  List<FeeReceiptModel> get _unlinkedReceiptsShown {
+    if (!_unlinkedPlaced) return const [];
+    final byId = _assignmentsById;
+    return [
+      for (final r in _receipts)
+        if (!byId.containsKey(r.assignmentId) && (_studentId == null || r.studentId == _studentId)) r,
+    ];
+  }
+
+  bool get _unlinkedPlaced =>
+      _selectedYear == null && _classId == null && (!_onMonthly || _feeMonth == null) && _paymentStatus == null && (_onMonthly || _feeType == null);
+
   Widget _buildReceipts() {
     if (_paymentMonth case final month?) return _buildPaymentMonthReceipts(month);
-    final byId = {for (final a in _assignments) a.id: a};
+    final byId = _assignmentsById;
     final unlinked = _receipts.where((r) => !byId.containsKey(r.assignmentId)).length;
-    final placed = _selectedYear == null && _classId == null && _feeMonth == null;
+    final placed = _unlinkedPlaced;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1234,8 +1486,8 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(
               '$unlinked ${unlinked == 1 ? 'receipt is' : 'receipts are'} not linked to a current fee assignment, so '
-              '${unlinked == 1 ? 'it has' : 'they have'} no academic year or class and ${unlinked == 1 ? 'appears' : 'appear'} '
-              'only under All Academic Years, All Classes and All Months.',
+              '${unlinked == 1 ? 'it has' : 'they have'} no academic year, class or fee category and ${unlinked == 1 ? 'appears' : 'appear'} '
+              'in Unlinked Receipts only under All Academic Years, All Classes, All Months, All Fee Types and All Payment Statuses.',
               style: TextStyle(fontSize: 12, color: Colors.orange.shade900),
             ),
           ),
@@ -1297,7 +1549,7 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
                   final a? => _sectionOfAssignment(a),
                   null => _unlinkedSection,
                 },
-        items: only ?? _filteredReceipts,
+        items: only ?? [..._filteredReceipts, ..._unlinkedReceiptsShown],
         sourceCount: only?.length ?? _receipts.length,
         idOf: (r) => r.id,
         hint: 'Search receipt no., student, admission no., structure, mode or reference',
@@ -1498,7 +1750,7 @@ class _AdminFeesScreenState extends ConsumerState<AdminFeesScreen> {
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
                 ),
-                if (_feeMonth != null)
+                if (_onMonthly && _feeMonth != null)
                   TextButton(
                     key: Key('fees-$list-month-clear'),
                     onPressed: () => _changeFilter(() => _feeMonth = null),
@@ -1572,10 +1824,11 @@ extension on _AdminFeesScreenState {
           ),
         );
     final out = <Widget>[];
-    // The current month (All Months) or the selected month always leads.
+    // Monthly Fees: the current month (All Months) or the selected month
+    // always leads.
     final current = _feeMonth ?? _currentFeeMonth;
     final firstKey = pageItems.isEmpty ? null : sectionKeys[idOf(pageItems.first)];
-    if (firstPage && firstKey != current) {
+    if (_onMonthly && firstPage && firstKey != current) {
       out
         ..add(heading(current))
         ..add(Padding(
@@ -1595,6 +1848,66 @@ extension on _AdminFeesScreenState {
     }
     return out;
   }
+}
+
+/// One of the two main Fees tabs: a large, clearly selected button.
+class _MainTabButton extends StatelessWidget {
+  const _MainTabButton({super.key, required this.label, required this.icon, required this.selected, required this.onTap});
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = selected ? Colors.white : AppColors.primary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? AppColors.primary : AppColors.primary.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: selected ? AppColors.primary : AppColors.primary.withValues(alpha: 0.25), width: selected ? 2 : 1),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: foreground, size: 20),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(label, overflow: TextOverflow.ellipsis, style: TextStyle(color: foreground, fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A structure's fee type (Monthly, Term, One-time, Mixed) on its card.
+class _FeeTypeTag extends StatelessWidget {
+  const _FeeTypeTag({super.key, required this.type});
+
+  final FeeType type;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(8)),
+        child: Text(type.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary)),
+      );
 }
 
 /// A titled group of Fees Dashboard metric cards, laid out in a compact

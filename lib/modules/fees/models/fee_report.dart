@@ -336,7 +336,15 @@ abstract final class FeeReport {
     final to = filter.admittedTo == null ? null : AdmissionDate.dateOnly(filter.admittedTo!);
     // Assignments by year and month only: a student's own fees are all
     // listed whichever class they were under.
-    final period = FeeListFilter(year: base.year, feeMonth: base.feeMonth, monthlyStructureIds: base.monthlyStructureIds);
+    final period = FeeListFilter(
+      year: base.year,
+      feeMonth: base.feeMonth,
+      monthlyStructureIds: base.monthlyStructureIds,
+      // The Fees screen's main tab and its type filter.
+      category: base.category,
+      feeType: base.feeType,
+      structureFeeTypes: base.structureFeeTypes,
+    );
     final out = <FeeStudentStatement>[];
     for (final (s, missing) in everyone) {
       if (!base.matchesStudent(s)) continue;

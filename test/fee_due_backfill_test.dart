@@ -26,6 +26,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_due_backfill_dialog.d
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 FeeComponentModel _monthly({int? day}) => FeeComponentModel(name: 'Care', amount: 3000, frequency: 'monthly', dueDayOfMonth: day, isOptional: false);
 FeeComponentModel _term({DateTime? due}) => FeeComponentModel(name: 'Term', amount: 8000, frequency: 'term', termName: 'Term 1', dueDate: due, isOptional: false);
@@ -311,6 +313,8 @@ void main() {
         child: MaterialApp(home: AdminFeesScreen(service: fees, clock: () => DateTime(2026, 11, 7))),
       ));
       await tester.pumpAndSettle();
+      // Term & One-time Fees: these records are not monthly (Monthly Fees opens first).
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       await tap(tester, find.widgetWithText(ChoiceChip, 'Assignments'));
     }
 

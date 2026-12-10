@@ -20,6 +20,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_receipt_view_dialog.d
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 void main() {
   late BufferedTransactionFirestore firestore;
@@ -130,7 +132,12 @@ void main() {
       final ids = await seed();
       await pumpCollections(tester);
       expect(key('collection-view-details-${ids['jan']}'), findsOneWidget);
-      expect(find.widgetWithText(TextButton, 'Collect'), findsNWidgets(2), reason: 'Collect is still there (February is paid, so not listed)');
+      // Monthly Fees: January's Collect (February is paid, so not offered);
+      // Term & One-time Fees: the Term assignment's.
+      expect(find.widgetWithText(TextButton, 'Collect'), findsNWidgets(1), reason: 'Collect is still there (February is paid, so not listed)');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(find.widgetWithText(TextButton, 'Collect'), findsNWidgets(1), reason: 'the Term assignment');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       await tap(tester, key('collection-view-details-${ids['jan']}'));
       expect(find.byType(FeeCollectionDetailsDialog), findsOneWidget);
       for (final t in ['Anu', 'ADM-1', 'Mont 1', 'Day Care', '2026-2027']) {
@@ -167,6 +174,7 @@ void main() {
     testWidgets('a discounted Term assignment: original, discount, payable, collected and outstanding; no month row', (tester) async {
       final ids = await seed();
       await pumpCollections(tester);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       await tap(tester, key('collection-view-details-${ids['term']}'));
       expect(
         [for (final k in ['total-fee', 'discount', 'payable', 'paid', 'balance']) textOf(tester, key('collection-details-$k'))],
@@ -226,6 +234,7 @@ void main() {
         ...assignment('term1', name: 'Term Fees', total: 20000), 'paidAmount': 4000, 'balanceAmount': 16000, 'status': 'partial', 'assignedAt': DateTime(2026, 6, 2),
       });
       await pumpCollections(tester);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       await tap(tester, key('collection-view-details-${ref.id}'));
       expect(textOf(tester, key('collection-details-paid')), '₹4,000');
       expect(textOf(tester, key('collection-details-balance')), '₹16,000');

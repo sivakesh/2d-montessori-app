@@ -26,6 +26,8 @@ import 'package:montessori_app/modules/fees/ui/admin_fees_screen.dart';
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 String _nn(int n) => n.toString().padLeft(2, '0');
 final _base = DateTime(2026, 8, 1);
@@ -109,6 +111,8 @@ void main() {
       child: MaterialApp(home: AdminFeesScreen(service: fees)),
     ));
     await tester.pumpAndSettle();
+    // Term & One-time Fees: these records are not monthly (Monthly Fees opens first).
+    await openFeesMainTab(tester, FeeCategory.termAndOneTime);
     // Collections is now the opening tab; these tests start on Structures,
     // as before the tabs were reordered.
     final structuresTab = find.widgetWithText(ChoiceChip, 'Structures');
@@ -152,9 +156,14 @@ void main() {
 
   /// Summary over all 27 assignments, as in the pagination test.
   void expectSummary() {
-    expect(find.text('₹37,800'), findsOneWidget); // Total Expected
-    expect(find.text('₹18,200'), findsOneWidget); // Total Collected
-    expect(find.text('₹19,600'), findsOneWidget); // Outstanding
+    Finder inSection(String section, String text) => find.descendant(of: find.byKey(Key(section)), matching: find.text(text));
+    // The tab's overview, and the consolidated one (all these fees are in
+    // this tab, so both show the same totals).
+    for (final section in ['fees-overview', 'fees-consolidated']) {
+      expect(inSection(section, '₹37,800'), findsOneWidget, reason: section); // Total Expected
+      expect(inSection(section, '₹18,200'), findsOneWidget, reason: section); // Total Collected
+      expect(inSection(section, '₹19,600'), findsOneWidget, reason: section); // Outstanding
+    }
   }
 
   group('1. fields, case and trimming', () {

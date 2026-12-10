@@ -16,6 +16,14 @@ import 'package:intl/intl.dart';
 
 import 'package:montessori_app/modules/fees/services/fee_service.dart';
 import 'package:montessori_app/modules/fees/ui/admin_fees_screen.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
+
+/// The category (tab) overview: the metrics these tests have always checked.
+/// The Consolidated Collection Overview above the tabs repeats some labels
+/// and, when every fee is in one category, the same amounts.
+Finder _inOverview(Finder f) => find.descendant(of: find.byKey(const Key('fees-overview')), matching: f);
+
 
 FeeService _service(FakeFirebaseFirestore firestore) => FeeService(
       firestore: firestore,
@@ -93,6 +101,8 @@ Future<void> _pumpDashboard(
     ),
   );
   await tester.pumpAndSettle();
+  // Term & One-time Fees: these records are not monthly (Monthly Fees opens first).
+  await openFeesMainTab(tester, FeeCategory.termAndOneTime);
 }
 
 void main() {
@@ -102,12 +112,12 @@ void main() {
       await _seedFixture(firestore);
       await _pumpDashboard(tester, firestore, size: const Size(1600, 1000));
 
-      expect(find.text('Total Expected'), findsOneWidget);
-      expect(find.text('Total Collected'), findsOneWidget);
-      expect(find.text('Outstanding'), findsOneWidget);
-      expect(find.text('Collection %'), findsOneWidget);
-      expect(find.text('Overdue Students'), findsOneWidget);
-      expect(find.text("Today's Collection"), findsOneWidget);
+      expect(_inOverview(find.text('Total Expected')), findsOneWidget);
+      expect(_inOverview(find.text('Total Collected')), findsOneWidget);
+      expect(_inOverview(find.text('Outstanding')), findsOneWidget);
+      expect(_inOverview(find.text('Collection %')), findsOneWidget);
+      expect(_inOverview(find.text('Overdue Students')), findsOneWidget);
+      expect(_inOverview(find.text("Today's Collection")), findsOneWidget);
     });
 
     testWidgets('monetary values use Indian Rupee formatting matching the underlying summary', (tester) async {
@@ -125,10 +135,10 @@ void main() {
 
       await _pumpDashboard(tester, firestore, size: const Size(1600, 1000));
 
-      expect(find.text('₹1,73,900'), findsOneWidget, reason: 'Total Expected');
-      expect(find.text('₹1,54,000'), findsOneWidget, reason: 'Total Collected');
-      expect(find.text('₹19,900'), findsOneWidget, reason: 'Outstanding');
-      expect(find.text('₹0'), findsOneWidget, reason: "Today's Collection");
+      expect(_inOverview(find.text('₹1,73,900')), findsOneWidget, reason: 'Total Expected');
+      expect(_inOverview(find.text('₹1,54,000')), findsOneWidget, reason: 'Total Collected');
+      expect(_inOverview(find.text('₹19,900')), findsOneWidget, reason: 'Outstanding');
+      expect(_inOverview(find.text('₹0')), findsOneWidget, reason: "Today's Collection");
     });
 
     testWidgets('collection percentage remains the existing calculation, unchanged', (tester) async {
@@ -141,7 +151,7 @@ void main() {
 
       await _pumpDashboard(tester, firestore, size: const Size(1600, 1000));
 
-      expect(find.text('88.6%'), findsOneWidget);
+      expect(_inOverview(find.text('88.6%')), findsOneWidget);
     });
 
     testWidgets('overdue students: students with a balance past its due date', (tester) async {
@@ -151,8 +161,9 @@ void main() {
 
       // Exactly one 'Overdue Students' card showing '1' (a2 is unpaid and
       // past its due date; a1 is paid) — same count getDashboardSummary
-      // computes.
-      expect(find.text('1'), findsOneWidget);
+      // computes. (The separate Students with a Balance card also shows 1.)
+      expect(find.descendant(of: find.byKey(const Key('fees-overview-overdue')), matching: find.text('1')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('fees-overview-students-balance')), matching: find.text('1')), findsOneWidget);
     });
 
     testWidgets('Total Expected = Total Collected + Outstanding holds in what is displayed', (tester) async {
@@ -201,7 +212,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
 
-      final grids = tester.widgetList<GridView>(find.byType(GridView)).toList();
+      final grids = tester.widgetList<GridView>(_inOverview(find.byType(GridView))).toList();
       expect(grids, isNotEmpty);
       for (final grid in grids) {
         final delegate = grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
@@ -209,8 +220,8 @@ void main() {
       }
 
       // All six values are still findable/readable at this width.
-      expect(find.text('₹1,73,900'), findsOneWidget);
-      expect(find.text("Today's Collection"), findsOneWidget);
+      expect(_inOverview(find.text('₹1,73,900')), findsOneWidget);
+      expect(_inOverview(find.text("Today's Collection")), findsOneWidget);
     });
 
     testWidgets('mobile width uses a single column and does not overflow horizontally', (tester) async {
@@ -220,7 +231,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
 
-      final grids = tester.widgetList<GridView>(find.byType(GridView)).toList();
+      final grids = tester.widgetList<GridView>(_inOverview(find.byType(GridView))).toList();
       expect(grids, isNotEmpty);
       for (final grid in grids) {
         final delegate = grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
@@ -228,8 +239,8 @@ void main() {
       }
 
       // Cards remain readable at mobile width.
-      expect(find.text('Total Expected'), findsOneWidget);
-      expect(find.text('₹1,73,900'), findsOneWidget);
+      expect(_inOverview(find.text('Total Expected')), findsOneWidget);
+      expect(_inOverview(find.text('₹1,73,900')), findsOneWidget);
     });
 
     testWidgets('tablet width uses a 2-column grid with no overflow', (tester) async {
@@ -239,7 +250,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
 
-      final grids = tester.widgetList<GridView>(find.byType(GridView)).toList();
+      final grids = tester.widgetList<GridView>(_inOverview(find.byType(GridView))).toList();
       expect(grids, isNotEmpty);
       for (final grid in grids) {
         final delegate = grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;

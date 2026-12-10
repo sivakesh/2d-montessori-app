@@ -31,6 +31,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_receipt_view_dialog.d
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart' show FeeCategory;
 
 /// The words of an uncompressed PDF's text (the PDF writes each word as its
 /// own string), so a phrase is found as its words in order.
@@ -335,12 +337,19 @@ void main() {
         await tester.runAsync(() => firestore.collection('students').doc('x$i').set({'name': 'Pupil$i', 'admissionNo': 'ADM-X$i', 'classId': 'c1', 'isActive': true}));
       }
       await pumpReports(tester);
-      expect([for (final c in tester.widgetList<ChoiceChip>(find.byType(ChoiceChip))) (c.label as Text).data],
+      expect([for (final c in tester.widgetList<ChoiceChip>(find.descendant(of: key('fees-secondary-tabs'), matching: find.byType(ChoiceChip)))) (c.label as Text).data],
           ['Collections', 'Receipts', 'Dues', 'Assignments', 'Structures', 'Students', 'Reports']);
       expect(key('fee-statement-hint'), findsOneWidget);
+      // Reports follow the main tab. Together ₹8,500 collected and ₹16,500
+      // outstanding, as before; every student is listed on both.
       expect(text(tester, 'fee-report-summary-students'), '20');
-      expect(text(tester, 'fee-report-summary-collected'), '₹8,500');
-      expect(text(tester, 'fee-report-summary-outstanding'), '₹16,500');
+      expect(text(tester, 'fee-report-summary-collected'), '₹5,500', reason: 'Monthly Fees');
+      expect(text(tester, 'fee-report-summary-outstanding'), '₹11,500', reason: 'Monthly Fees');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(text(tester, 'fee-report-summary-students'), '20');
+      expect(text(tester, 'fee-report-summary-collected'), '₹3,000', reason: 'Term & One-time Fees');
+      expect(text(tester, 'fee-report-summary-outstanding'), '₹5,000', reason: 'Term & One-time Fees');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       expect(text(tester, 'fee-report-page'), 'Showing 1–10 of 20 students');
       expect(key('fee-statement-no-assignments-s4'), findsOneWidget);
       expect(text(tester, 'fee-report-export-note'), 'The PDF contains all 20 matching students, not just this page.');
@@ -376,10 +385,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(key('fee-statement-monthly-s1'), findsWidgets);
       expect(find.text('Not paid'), findsWidgets);
-      expect(find.text('Cancelled (voided)'), findsWidgets);
       await tester.tap(key('fee-statement-receipt-${ids['r3']}').last);
       await tester.pumpAndSettle();
       expect(find.byType(FeeReceiptViewDialog), findsOneWidget);
+      // The Term fee's voided payment, on Term & One-time Fees.
+      Navigator.of(tester.element(find.byType(FeeReceiptViewDialog))).pop();
+      await tester.pumpAndSettle();
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      if (key('fee-statement-view-s1').evaluate().isNotEmpty) {
+        await tester.tap(key('fee-statement-view-s1'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Cancelled (voided)'), findsWidgets);
     });
 
     testWidgets('a permission failure is explained and nothing is shown as if empty', (tester) async {

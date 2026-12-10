@@ -25,6 +25,8 @@ import 'package:montessori_app/modules/fees/ui/dialogs/fee_receipt_view_dialog.d
 import 'package:montessori_app/modules/finance/services/finance_service.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart';
 
 void main() {
   late BufferedTransactionFirestore firestore;
@@ -165,9 +167,12 @@ void main() {
     testWidgets('1. the academic year starts on the current year; Assignments shows only that year (by id, or an older one’s stored label)', (tester) async {
       await pumpFees(tester, 'Assignments');
       expect(yearShown(tester), '2026-2027 (current)');
+      // Monthly Fees (the default tab).
       expect(text('Mont 1 • Day Care • January 2027'), findsOneWidget);
-      expect(text('Mont 1 • Term Fees'), findsOneWidget);
       expect(text('Mont 2 • Day Care • month not recorded'), findsOneWidget, reason: 'matched by its own stored label');
+      expect(text('Mont 1 • Old Fees'), findsNothing, reason: 'last year');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(text('Mont 1 • Term Fees'), findsOneWidget);
       expect(text('Mont 1 • Old Fees'), findsNothing, reason: 'last year');
       expect(tester.widget<ButtonStyleButton>(key('fees-filter-reset')).onPressed, isNull);
     });
@@ -175,6 +180,8 @@ void main() {
     testWidgets('2, 9. changing the year filters every tab; an empty result says so and Reset returns to the current year', (tester) async {
       await pumpFees(tester, 'Assignments');
       await chooseYear(tester, '2025-2026');
+      // Last year's fees are Term fees.
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       expect(text('Mont 1 • Old Fees'), findsOneWidget);
       expect(text('Mont 1 • Term Fees'), findsNothing);
 
@@ -194,6 +201,7 @@ void main() {
       await tab(tester, 'Dues');
       await tap(tester, key('fees-dues-filter-empty-reset'));
       expect(yearShown(tester), '2026-2027 (current)');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       expect(text('Due: 500 • January 2027'), findsOneWidget);
 
       await chooseYear(tester, 'All Academic Years');
@@ -204,6 +212,7 @@ void main() {
 
     testWidgets('3. class: the class an assignment was made under (history stays with its class); Students by current class', (tester) async {
       await pumpFees(tester, 'Assignments');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       await chooseClass(tester, 'Mont 2');
       expect(text('Mont 2 • Term Fees'), findsOneWidget);
       expect(text('Mont 1 • Term Fees'), findsNothing);
@@ -221,7 +230,11 @@ void main() {
       await pumpFees(tester, 'Assignments');
       await chooseStudent(tester, 's2', search: 'adm-2');
       expect(shown(tester, 'fees-filter-student'), 'Bala (ADM-2)');
-      expect(find.text('Bala'), findsNWidgets(2));
+      // Bala's two assignments: the older Monthly one here, the Term one there.
+      expect(find.text('Bala'), findsNWidgets(1));
+      expect(find.text('Anu'), findsNothing);
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(find.text('Bala'), findsNWidgets(1));
       expect(find.text('Anu'), findsNothing);
       await tab(tester, 'Receipts');
       expect(find.textContaining('Bala • ADM-2'), findsOneWidget);
@@ -235,12 +248,15 @@ void main() {
       await chooseClass(tester, 'Mont 1');
       await chooseStudent(tester, 's1');
       expect(text('Day Care • January 2027'), findsOneWidget);
-      expect(text('Term Fees'), findsOneWidget);
       expect(text('Day Care • February 2027'), findsOneWidget, reason: 'paid, still listed');
       expect(key('collection-collect-a-feb'), findsNothing, reason: 'paid: no Collect');
       expect(key('collection-collect-a-jan'), findsOneWidget);
       expect(find.text('Bala'), findsNothing);
-      expect(find.text('Anu'), findsNWidgets(3));
+      expect(find.text('Anu'), findsNWidgets(2), reason: 'January and February');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(text('Term Fees'), findsOneWidget);
+      expect(find.text('Bala'), findsNothing);
+      expect(find.text('Anu'), findsNWidgets(1), reason: 'the Term fee');
       await chooseYear(tester, '2025-2026');
       expect(key('fees-collections-filter-empty'), findsOneWidget);
     });
@@ -278,6 +294,7 @@ void main() {
         await assign('x$i', 's3', 'Chitra', 'ADM-3', 'c1', 'Mont 1', 'term1', 'Term Fees', yearId: year, assignedAt: DateTime(2026, 6, 1 + i), total: 100);
       }
       await pumpFees(tester, 'Assignments');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       await tap(tester, find.descendant(of: key('fees-assignments-pagination'), matching: find.byTooltip('Next page')));
       expect(find.textContaining('Page 2 of'), findsOneWidget);
       await chooseClass(tester, 'Mont 1');
@@ -309,7 +326,13 @@ void main() {
       }
       expect(text('ADM-3 • Mont 1'), findsOneWidget);
       expect(text('No fee assignments in 2026-2027'), findsNWidgets(2), reason: 'Chitra, and Dev this year');
-      expect(text('3 fee assignments in 2026-2027 • Outstanding: 13500'), findsOneWidget, reason: 'Anu');
+      // Anu's three assignments (outstanding 13500), counted on the tab
+      // each belongs to: January and February here, the Term fee there.
+      expect(text('2 fee assignments in 2026-2027 • Outstanding: 500'), findsOneWidget, reason: 'Anu');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      expect(text('1 fee assignment in 2026-2027 • Outstanding: 13000'), findsOneWidget, reason: 'Anu');
+      expect(text('No fee assignments in 2026-2027'), findsNWidgets(2), reason: 'Chitra, and Dev this year');
+      await openFeesMainTab(tester, FeeCategory.monthly);
       await tester.enterText(key('fees-students-search'), 'chit');
       await tester.pumpAndSettle();
       expect(text('Chitra'), findsOneWidget);
@@ -521,6 +544,7 @@ void main() {
       expect(ledger.length, 7, reason: 'one per collection (OLD-1 was never collected)');
       expect(ledger.where((d) => d.data()['status'] == 'cancelled').length, 2);
       await pumpFees(tester, 'Collections');
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
       await chooseClass(tester, 'Mont 1');
       final row = find.ancestor(of: key('collection-view-details-a-term'), matching: find.byType(Row)).first;
       await tap(tester, find.descendant(of: row, matching: find.widgetWithText(TextButton, 'Collect')));
@@ -550,24 +574,45 @@ void main() {
       // before today); Overdue Students counts Bala.
       await tester.runAsync(() => firestore.collection('student_fee_assignments').doc('a-bala').update({'dueDate': DateTime(2026, 7, 1)}));
       await pumpFees(tester, 'Assignments', clock: () => DateTime(2026, 11, 6));
-      expect(scope(tester), 'Fee assignments: 2026-2027 • All classes • All students • All months');
-      // 18000+3000+3000+20000+3000 expected; 5000+2500+3000+2000 collected.
-      expect(cards(tester).take(5), ['₹47,000', '₹12,500', '₹34,500', '26.6%', '1']);
+      // Each main tab shows its own fees; together they are the figures the
+      // single dashboard showed (expected, collected and outstanding sum
+      // to the same totals; Overdue Students is Bala's Term fee).
+      Future<void> both(String monthlyScope, List<String> monthly, String termScope, List<String> term, {int take = 5}) async {
+        await openFeesMainTab(tester, FeeCategory.monthly);
+        expect(scope(tester), monthlyScope);
+        expect(cards(tester).take(take), monthly.take(take), reason: 'Monthly Fees');
+        await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+        expect(scope(tester), termScope);
+        expect(cards(tester).take(take), term.take(take), reason: 'Term & One-time Fees');
+      }
+
+      const allMonthly = 'Fee assignments: Monthly Fees • 2026-2027 • All classes • All students • All months';
+      const allTerm = 'Fee assignments: Term & One-time Fees • 2026-2027 • All classes • All students';
+      // Current year: 3000+3000+3000 | 18000+20000 expected (= ₹47,000);
+      // 2500+3000 | 5000+2000 collected (= ₹12,500); outstanding ₹34,500.
+      await both(allMonthly, ['₹9,000', '₹5,500', '₹3,500', '61.1%', '0'], allTerm, ['₹38,000', '₹7,000', '₹31,000', '18.4%', '1']);
       await chooseYear(tester, '2025-2026');
-      expect(cards(tester).take(5), ['₹15,000', '₹15,000', '₹0', '100.0%', '0']);
+      await both('Fee assignments: Monthly Fees • 2025-2026 • All classes • All students • All months', ['₹0', '₹0', '₹0', '0.0%', '0'],
+          'Fee assignments: Term & One-time Fees • 2025-2026 • All classes • All students', ['₹15,000', '₹15,000', '₹0', '100.0%', '0']);
       await chooseYear(tester, 'All Academic Years');
-      expect(cards(tester).take(4), ['₹62,000', '₹27,500', '₹34,500', '44.4%']);
+      // = ₹62,000 / ₹27,500 / ₹34,500.
+      await both('Fee assignments: Monthly Fees • All academic years • All classes • All students • All months', ['₹9,000', '₹5,500', '₹3,500', '61.1%'],
+          'Fee assignments: Term & One-time Fees • All academic years • All classes • All students', ['₹53,000', '₹22,000', '₹31,000', '41.5%'], take: 4);
       await chooseClass(tester, 'Mont 1');
-      expect(cards(tester).take(4), ['₹39,000', '₹25,500', '₹13,500', '65.4%'], reason: 'Dev’s Mont 1 assignment from last year counts under Mont 1');
+      // = ₹39,000 / ₹25,500 / ₹13,500: Dev’s Mont 1 assignment from last year counts under Mont 1.
+      await both('Fee assignments: Monthly Fees • All academic years • Mont 1 • All students • All months', ['₹6,000', '₹5,500', '₹500', '91.7%'],
+          'Fee assignments: Term & One-time Fees • All academic years • Mont 1 • All students', ['₹33,000', '₹20,000', '₹13,000', '60.6%'], take: 4);
       await chooseYear(tester, '2026-2027 (current)');
-      expect(cards(tester).take(5), ['₹24,000', '₹10,500', '₹13,500', '43.8%', '0']);
+      // = ₹24,000 / ₹10,500 / ₹13,500.
+      await both('Fee assignments: Monthly Fees • 2026-2027 • Mont 1 • All students • All months', ['₹6,000', '₹5,500', '₹500', '91.7%', '0'],
+          'Fee assignments: Term & One-time Fees • 2026-2027 • Mont 1 • All students', ['₹18,000', '₹5,000', '₹13,000', '27.8%', '0']);
       await chooseClass(tester, 'All Classes');
       await chooseStudent(tester, 's2');
-      expect(scope(tester), 'Fee assignments: 2026-2027 • All classes • Bala (ADM-2) • All months');
-      expect(cards(tester).take(5), ['₹23,000', '₹2,000', '₹21,000', '8.7%', '1']);
+      // = ₹23,000 / ₹2,000 / ₹21,000.
+      await both('Fee assignments: Monthly Fees • 2026-2027 • All classes • Bala (ADM-2) • All months', ['₹3,000', '₹0', '₹3,000', '0.0%', '0'],
+          'Fee assignments: Term & One-time Fees • 2026-2027 • All classes • Bala (ADM-2)', ['₹20,000', '₹2,000', '₹18,000', '10.0%', '1']);
       await tap(tester, key('fees-filter-reset'));
-      expect(scope(tester), 'Fee assignments: 2026-2027 • All classes • All students • All months');
-      expect(cards(tester).take(5), ['₹47,000', '₹12,500', '₹34,500', '26.6%', '1']);
+      await both(allMonthly, ['₹9,000', '₹5,500', '₹3,500', '61.1%', '0'], allTerm, ['₹38,000', '₹7,000', '₹31,000', '18.4%', '1']);
     });
 
     testWidgets('Today’s Collection is by payment date (any academic year), with class and student through the linked assignment', (tester) async {
@@ -577,7 +622,7 @@ void main() {
       });
       await pumpFees(tester, 'Receipts', clock: () => DateTime(2027, 2, 5, 15));
       expect(cards(tester)[5], '₹1,750', reason: 'Anu ₹1000 (January’s fee) + Bala ₹700 + unlinked ₹50');
-      expect(todaySubtitle(tester), 'Feb 5, 2027 • any academic year');
+      expect(todaySubtitle(tester), 'Feb 5, 2027 • any academic year • all fee categories');
       await chooseYear(tester, '2025-2026');
       expect(cards(tester)[5], '₹1,750', reason: 'not an academic-year figure');
       await chooseClass(tester, 'Mont 1');

@@ -28,6 +28,8 @@ import 'package:montessori_app/modules/finance/services/finance_service.dart';
 import 'package:montessori_app/modules/finance/ui/admin_finance_screen.dart';
 
 import 'support/buffered_transaction_firestore.dart';
+import 'support/fees_main_tab.dart';
+import 'package:montessori_app/modules/fees/models/fee_category.dart' show FeeCategory;
 
 /// Edits the receipt amount right after the Finance reversal, simulating a
 /// concurrent edit between voidReceipt's checks and its Fees step.
@@ -388,6 +390,10 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(ProviderScope(child: MaterialApp(home: AdminFeesScreen(service: fees))));
+      await tester.pumpAndSettle();
+      // Term & One-time Fees: this fee has no month (Monthly Fees opens first).
+      await openFeesMainTab(tester, FeeCategory.termAndOneTime);
+      await tester.ensureVisible(find.text('Receipts'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Receipts'));
       await tester.pumpAndSettle();
